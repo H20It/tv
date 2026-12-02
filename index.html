@@ -139,6 +139,25 @@
   .detail-notities li { font: 500 38px/1.3 var(--body); padding-left: 32px; position: relative; }
   .detail-notities li::before { content: ''; position: absolute; left: 0; top: .5em; width: 12px; height: 12px; background: var(--rood); }
   .detail-teller { margin-top: auto; padding-bottom: 8px; font: 600 20px/1 var(--body); color: var(--grijs); }
+  .detail .kolom-inhoud { flex: none; }
+
+  .afspraken { display: grid; grid-template-columns: repeat(auto-fit, minmax(640px, 1fr)); gap: 24px 56px; margin-top: 36px; }
+  .afspraak-kop {
+    margin: 0 0 8px; display: flex; align-items: center; gap: 12px;
+    font: 900 26px/1 var(--kop); text-transform: uppercase; letter-spacing: .04em; color: var(--grijs);
+  }
+  .afspraak-kop::before { content: ''; width: 10px; height: 10px; background: var(--rood); }
+  .afspraak-rij { display: grid; grid-template-columns: 220px 1fr; column-gap: 20px; padding: 10px 0; border-bottom: 1px solid var(--lijn); }
+  .afspraak-tijd { font: 800 26px/1.25 var(--kop); font-variant-numeric: tabular-nums; }
+  .afspraak-tekst { font: 500 30px/1.25 var(--body); }
+  .afspraak-opm { grid-column: 2; font: 400 24px/1.3 var(--body); color: var(--grijs); }
+  .catering .afspraak-rij { grid-template-columns: 90px 1fr; }
+
+  .detail.compact .detail-soort { font-size: 64px; margin-top: 12px; }
+  .detail.compact .detail-notities li { font-size: 30px; }
+  .detail.compact .afspraak-tekst { font-size: 25px; }
+  .detail.compact .afspraak-tijd { font-size: 22px; }
+  .detail.compact .afspraak-rij { padding: 6px 0; }
 
   /* ---------- Voet ---------- */
   .voet { display: flex; justify-content: space-between; align-items: center; padding: 18px 0 36px; }
@@ -334,39 +353,76 @@
     d.weektaken.forEach((t) => wt.append(taakRij('', t.taak, t.wie ? [t.wie] : [])));
   }
 
-  // Loopt een kolom over: eerst "compact" (notities en overig weg), past het dan nog niet,
-  // dan de kolom kleiner schalen tot minimaal MIN_SCHAAL. Daaronder wordt onderaan afgekapt.
+  // Past de inhoud niet: eerst "compact" (notities en overig weg, kleiner lettertype), past het dan nog niet,
+  // dan kleiner schalen tot minimaal MIN_SCHAAL. Daaronder wordt onderaan afgekapt.
   const MIN_SCHAAL = 0.7;
+  function pas(box, inhoud, ruimte) {
+    box.classList.remove('compact');
+    inhoud.style.transform = '';
+    inhoud.style.width = '';
+    if (inhoud.offsetHeight > ruimte + 1) box.classList.add('compact');
+    const s = ruimte / inhoud.offsetHeight;
+    if (s < 1) {
+      const f = Math.max(s, MIN_SCHAAL);
+      inhoud.style.transform = 'scale(' + f + ')';
+      inhoud.style.width = (100 / f) + '%';
+    }
+  }
+
   function pasIn() {
-    $('overzicht').querySelectorAll('.kolom').forEach((k) => {
-      const inhoud = k.querySelector('.kolom-inhoud');
-      k.classList.remove('compact');
-      inhoud.style.transform = '';
-      inhoud.style.width = '';
-      if (inhoud.offsetHeight > k.clientHeight + 1) k.classList.add('compact');
-      const s = k.clientHeight / inhoud.offsetHeight;
-      if (s < 1) {
-        const f = Math.max(s, MIN_SCHAAL);
-        inhoud.style.transform = 'scale(' + f + ')';
-        inhoud.style.width = (100 / f) + '%';
-      }
-    });
+    $('overzicht').querySelectorAll('.kolom').forEach((k) => pas(k, k.querySelector('.kolom-inhoud'), k.clientHeight));
+  }
+
+  function pasDetailIn() {
+    const box = $('detail');
+    const inhoud = box.querySelector('.kolom-inhoud');
+    const teller = box.querySelector('.detail-teller');
+    if (inhoud) pas(box, inhoud, box.clientHeight - (teller ? teller.offsetHeight + 12 : 0));
   }
 
   // ---------- Detailpagina's ----------
 
-  const detailEvents = () => (data && data.detailSec > 0 ? data.vandaag.events.filter((e) => e.notities.length) : []);
+  const detailEvents = () => (data && data.detailSec > 0
+    ? data.vandaag.events.filter((e) => e.notities.length || e.afspraken) : []);
+
+  function afspraakRij(links, midden, onder) {
+    const rij = el('div', 'afspraak-rij');
+    rij.append(el('span', 'afspraak-tijd', links), el('span', 'afspraak-tekst', midden));
+    if (onder) rij.append(el('span', 'afspraak-opm', onder));
+    return rij;
+  }
+
+  function tekenAfspraken(a) {
+    const box = el('div', 'afspraken');
+    if (a.programma.length) {
+      const blok = el('section', 'afspraak-blok');
+      blok.append(el('h2', 'afspraak-kop', 'Programma'));
+      a.programma.forEach((r) => blok.append(afspraakRij(r.tijd, r.onderdeel, r.opmerking)));
+      box.append(blok);
+    }
+    if (a.catering.length) {
+      const blok = el('section', 'afspraak-blok catering');
+      blok.append(el('h2', 'afspraak-kop', 'Catering'));
+      a.catering.forEach((r) => blok.append(afspraakRij(r.aantal ? r.aantal + '×' : '', metaTekst([r.maaltijd, r.wat]))));
+      box.append(blok);
+    }
+    return box;
+  }
 
   function tekenDetail(e, nr, totaal) {
     const box = $('detail');
-    box.replaceChildren();
+    const inhoud = el('div', 'kolom-inhoud');
     const tijd = el('div', 'detail-tijd', e.tijd);
     if (e.nu) tijd.append(el('span', 'nu', 'NU'));
-    const lijst = el('ul', 'detail-notities');
-    e.notities.forEach((n) => lijst.append(el('li', '', n)));
-    box.append(tijd, el('h1', 'detail-soort', e.soort), el('div', 'detail-meta', metaTekst([e.duur, e.aantal, e.ruimte])));
-    if (e.namen.length) box.append(namen(e.namen, 12));
-    box.append(lijst, el('div', 'detail-teller', 'Detail ' + nr + ' van ' + totaal));
+    inhoud.append(tijd, el('h1', 'detail-soort', e.soort), el('div', 'detail-meta', metaTekst([e.duur, e.aantal, e.ruimte])));
+    if (e.namen.length) inhoud.append(namen(e.namen, 12));
+    if (e.notities.length) {
+      const lijst = el('ul', 'detail-notities');
+      e.notities.forEach((n) => lijst.append(el('li', '', n)));
+      inhoud.append(lijst);
+    }
+    if (e.afspraken) inhoud.append(tekenAfspraken(e.afspraken));
+    box.replaceChildren(inhoud, el('div', 'detail-teller', 'Detail ' + nr + ' van ' + totaal));
   }
 
   function toonFase() {
@@ -374,12 +430,11 @@
     const detail = fase.modus === 'detail' && details[fase.index];
     $('overzicht').hidden = Boolean(detail);
     $('detail').hidden = !detail;
+    // Webfonts laden later en veranderen de hoogtes: daarna opnieuw meten.
+    const meet = detail ? pasDetailIn : pasIn;
     if (detail) tekenDetail(detail, fase.index + 1, details.length);
-    else {
-      pasIn();
-      // Webfonts laden later en veranderen de hoogtes: daarna opnieuw meten.
-      if (document.fonts) document.fonts.ready.then(pasIn);
-    }
+    meet();
+    if (document.fonts) document.fonts.ready.then(meet);
   }
 
   function volgende() {
