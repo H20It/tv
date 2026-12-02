@@ -68,6 +68,7 @@
     margin: 0 0 14px; display: flex; align-items: baseline; gap: 14px;
     font: 900 34px/1 var(--kop); text-transform: uppercase; letter-spacing: .01em;
   }
+  .sectie[hidden] { display: none; }
   .sectie::before { content: ''; width: 12px; height: 12px; background: var(--rood); align-self: center; flex: none; }
   .kolom-inhoud > .sectie:not(:first-child) { margin-top: 30px; }
   .kolom-inhoud { transform-origin: top left; }
@@ -110,6 +111,10 @@
   .taak-tekst { flex: 1; min-width: 0; font: 500 20px/1.2 var(--body); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
   .taak .namen { margin: 0; display: flex; gap: 6px; flex: none; }
   .taak .naam { margin: 0; font-size: 16px; padding: 4px 8px 5px; }
+  /* Afgevinkt op de telefoon: blijft staan, maar zichtbaar gedaan. */
+  .taak.klaar { opacity: .5; }
+  .taak.klaar .taak-tekst { text-decoration: line-through; }
+  .taak.klaar .taak-tekst::before { content: '\2713\00a0\00a0'; text-decoration: none; display: inline-block; }
 
   .overig { margin-top: 12px; }
   .overig-titel { font: 600 18px/1.3 var(--body); color: var(--grijs); margin-top: 8px; }
@@ -174,6 +179,8 @@
       <section class="kolom" aria-labelledby="h-vandaag"><div class="kolom-inhoud">
         <h2 id="h-vandaag" class="sectie">Vandaag <span id="vandaag-aantal" class="sectie-sub"></span></h2>
         <div id="vandaag" class="vandaag"></div>
+        <h2 id="h-morgen" class="sectie" hidden>Morgen <span id="morgen-datum" class="sectie-sub"></span></h2>
+        <div id="morgen" class="vandaag" hidden></div>
       </div></section>
       <section class="kolom" aria-label="Taken en deze week"><div class="kolom-inhoud">
         <h2 class="sectie">Dagtaken</h2>
@@ -2557,6 +2564,11 @@ window.H20 = (function () {
     .then((r) => r.json())
     .then((d) => (d && !d.fout ? ok(d) : fout()))
     .catch(fout);
+  // Tekst als body: dan geen voorvraag (CORS) en accepteert Apps Script het.
+  window.stuurVink = (verzoek, ok, fout) => fetch('https://script.google.com/macros/s/AKfycbxgonbHD4Pudk4NY9Slp10Paujn8dWB3NuTMAwzYegnmrcaZnyFuQKBFdn7sAX-jRRk/exec', { method: 'POST', body: JSON.stringify(Object.assign({ k: SLEUTEL }, verzoek)) })
+    .then((r) => r.json())
+    .then(ok)
+    .catch(fout);
 </script>
   <script>
 (function () {
@@ -2564,6 +2576,7 @@ window.H20 = (function () {
 
   const TELEFOON_PAGINA = 'https://h20it.github.io/tv/telefoon.html';
   const MAX_NAMEN_LIJST = 4;
+  const MORGEN_VANAF = 17; // uur: daarna Morgen onder Vandaag, voorbije events van vandaag weg
   const DAGNAMEN = ['zondag', 'maandag', 'dinsdag', 'woensdag', 'donderdag', 'vrijdag', 'zaterdag'];
   const MAANDEN = ['januari', 'februari', 'maart', 'april', 'mei', 'juni', 'juli', 'augustus', 'september', 'oktober', 'november', 'december'];
 
@@ -2602,33 +2615,49 @@ window.H20 = (function () {
 
   // ---------- Overzicht ----------
 
-  function tekenVandaag(v) {
-    const box = $('vandaag');
-    box.replaceChildren();
-    const n = v.events.length;
-    $('vandaag-aantal').textContent = n ? n + (n === 1 ? ' event' : ' events') : '';
-    if (v.status === 'nog-niet') box.append(el('p', 'leeg', 'Planning van vandaag staat nog niet in Slack'));
-    else if (v.status !== 'ok') box.append(el('p', 'leeg', 'Planning tijdelijk niet beschikbaar'));
-    else if (!n) box.append(el('p', 'leeg', 'Geen events vandaag'));
-
-    v.events.forEach((e) => {
-      const rij = el('article', 'event');
-      const tijd = el('div', 'event-tijd', e.tijd);
-      if (e.nu) { tijd.append(el('br')); tijd.append(el('span', 'nu', 'NU')); }
-      const inhoud = el('div', 'event-inhoud');
-      const kop = el('div', 'event-kop');
-      kop.append(el('span', 'soort', e.soort), el('span', 'meta', metaTekst([e.duur, e.aantal, e.ruimte])));
-      inhoud.append(kop);
-      if (e.namen.length) inhoud.append(namen(e.namen, MAX_NAMEN_LIJST));
-      if (e.bron === 'i-reserve') inhoud.append(ireserveLabel());
-      if (e.notities.length) inhoud.append(el('div', 'notities', e.notities.join(' · ')));
-      rij.append(tijd, inhoud);
-      box.append(rij);
-    });
+  function eventRij(e) {
+    const rij = el('article', 'event');
+    const tijd = el('div', 'event-tijd', e.tijd || 'Hele dag');
+    if (e.nu) { tijd.append(el('br')); tijd.append(el('span', 'nu', 'NU')); }
+    const inhoud = el('div', 'event-inhoud');
+    const kop = el('div', 'event-kop');
+    kop.append(el('span', 'soort', e.soort), el('span', 'meta', metaTekst([e.duur, e.aantal, e.ruimte])));
+    inhoud.append(kop);
+    if (e.namen.length) inhoud.append(namen(e.namen, MAX_NAMEN_LIJST));
+    if (e.bron === 'i-reserve') inhoud.append(ireserveLabel());
+    if (e.notities.length) inhoud.append(el('div', 'notities', e.notities.join(' · ')));
+    rij.append(tijd, inhoud);
+    return rij;
   }
 
-  function taakRij(tijd, tekst, wie) {
-    const rij = el('div', 'taak');
+  function tekenVandaag(v, avond) {
+    const box = $('vandaag');
+    box.replaceChildren();
+    const events = avond ? v.events.filter((e) => !e.voorbij) : v.events;
+    const n = events.length;
+    $('vandaag-aantal').textContent = n ? (avond ? 'nog ' : '') + n + (n === 1 ? ' event' : ' events') : '';
+    if (v.status === 'nog-niet') box.append(el('p', 'leeg', 'Planning van vandaag staat nog niet in Slack'));
+    else if (v.status !== 'ok') box.append(el('p', 'leeg', 'Planning tijdelijk niet beschikbaar'));
+    else if (!n) box.append(el('p', 'leeg', avond ? 'Geen events meer vandaag' : 'Geen events vandaag'));
+    events.forEach((e) => box.append(eventRij(e)));
+  }
+
+  function tekenMorgen(dag, avond) {
+    const toon = Boolean(avond && dag);
+    $('h-morgen').hidden = !toon;
+    $('morgen').hidden = !toon;
+    if (!toon) return;
+    const [j, m, d] = dag.datum.split('-').map(Number);
+    const dt = new Date(j, m - 1, d);
+    $('morgen-datum').textContent = DAGNAMEN[dt.getDay()] + ' ' + d + ' ' + MAANDEN[m - 1];
+    const box = $('morgen');
+    box.replaceChildren();
+    if (!dag.events.length) box.append(el('p', 'leeg', 'Geen events'));
+    dag.events.forEach((e) => box.append(eventRij(e)));
+  }
+
+  function taakRij(tijd, tekst, wie, klaar) {
+    const rij = el('div', klaar ? 'taak klaar' : 'taak');
     rij.append(el('span', 'taak-tijd', tijd || ''), el('span', 'taak-tekst', tekst));
     rij.append(wie.length ? namen(wie, 2) : el('span'));
     return rij;
@@ -2638,7 +2667,7 @@ window.H20 = (function () {
     const dag = $('dagtaken');
     dag.replaceChildren();
     if (!d.dagtaken.length) dag.append(el('p', 'leeg', d.vandaag.status === 'ok' ? 'Geen dagtaken' : 'Volgt met de planning'));
-    d.dagtaken.forEach((t) => dag.append(taakRij(t.tijd, t.taak, t.namen)));
+    d.dagtaken.forEach((t) => dag.append(taakRij(t.tijd, t.taak, t.namen, t.klaar)));
 
     const overig = $('overig');
     overig.replaceChildren();
@@ -2668,7 +2697,7 @@ window.H20 = (function () {
     const wt = $('weektaken');
     wt.replaceChildren();
     if (!d.weektaken.length) wt.append(el('p', 'leeg', 'Nog geen weektaken'));
-    d.weektaken.forEach((t) => wt.append(taakRij('', t.taak, t.wie ? [t.wie] : [])));
+    d.weektaken.forEach((t) => wt.append(taakRij('', t.taak, t.wie ? [t.wie] : [], t.klaar)));
   }
 
   // Past de inhoud niet: eerst "compact" (notities en overig weg, kleiner lettertype), past het dan nog niet,
@@ -2715,7 +2744,9 @@ window.H20 = (function () {
     $('mededeling').hidden = !d.mededeling;
     $('mededeling-tekst').textContent = d.mededeling;
     $('bijgewerkt').textContent = 'Bijgewerkt ' + d.bijgewerkt + ' · bron: Slack, eventagenda en i-reserve';
-    tekenVandaag(d.vandaag);
+    const avond = new Date().getHours() >= MORGEN_VANAF;
+    tekenVandaag(d.vandaag, avond);
+    tekenMorgen((d.komend || [])[0], avond);
     tekenRechts(d);
     tekenQr(d.telefoonSleutel);
     pasIn();

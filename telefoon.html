@@ -4,7 +4,7 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <meta name="robots" content="noindex">
-  <title>H20 vandaag</title>
+  <title>H20 planning</title>
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link href="https://fonts.googleapis.com/css2?family=Barlow:wght@400;500;600&family=Montserrat:wght@800;900&display=swap" rel="stylesheet">
@@ -72,12 +72,25 @@
   .afspraak-tijd { font: 800 12px/1.5 var(--kop); font-variant-numeric: tabular-nums; white-space: nowrap; }
   .afspraak-opm { grid-column: 2; color: var(--grijs); font-size: 14px; }
 
-  .taak { display: flex; align-items: center; gap: 10px; background: var(--vlak); border: 1px solid var(--lijn); padding: 8px 10px; margin-bottom: 5px; }
+  .taak { display: flex; align-items: center; gap: 10px; background: var(--vlak); border: 1px solid var(--lijn); padding: 8px 10px; margin-bottom: 5px; cursor: pointer; -webkit-tap-highlight-color: transparent; }
+  .vink { appearance: none; -webkit-appearance: none; flex: none; width: 24px; height: 24px; margin: 0; border: 2px solid var(--grijs); background: transparent; display: grid; place-content: center; cursor: pointer; }
+  .vink::after { content: ''; width: 6px; height: 12px; border: solid var(--tekst); border-width: 0 3px 3px 0; transform: rotate(45deg) translate(-1px, -1px); opacity: 0; }
+  .vink:checked { background: var(--rood); border-color: var(--rood); }
+  .vink:checked::after { opacity: 1; }
+  .vink:focus-visible { outline: 2px solid var(--tekst); outline-offset: 2px; }
+  .vink:disabled { opacity: .5; }
+  .taak.klaar .taak-tekst { text-decoration: line-through; color: var(--grijs-zacht); }
   .taak-tijd { font: 800 13px/1.2 var(--kop); white-space: nowrap; }
   .taak-tijd:empty { display: none; }
   .taak-tekst { flex: 1; min-width: 0; }
   .taak .namen { margin: 0; }
   .taak .naam { margin: 0; }
+
+  .lead { margin: 0 0 12px; color: var(--grijs); font-size: 14px; }
+  .dag-leeg { color: var(--grijs-zacht); margin: 4px 0 0; padding-bottom: 12px; border-bottom: 1px solid var(--lijn); }
+
+  .melding { position: fixed; left: 16px; right: 16px; bottom: 16px; margin: 0; background: var(--vlak-hoog); border-left: 4px solid var(--rood); padding: 12px 14px; font-weight: 600; box-shadow: 0 8px 24px rgba(0, 0, 0, .6); }
+  .melding[hidden] { display: none; }
 
   .voet { margin-top: 28px; color: var(--grijs-zacht); font-size: 13px; }
 
@@ -106,9 +119,17 @@
     </section>
     <section aria-labelledby="h-dagtaken">
       <h2 id="h-dagtaken" class="sectie">Dagtaken</h2>
+      <p class="uitleg">Tik op een taak om hem af te vinken (pincode nodig).</p>
       <div id="dagtaken"></div>
     </section>
+    <section aria-labelledby="h-weektaken">
+      <h2 id="h-weektaken" class="sectie">Weektaken</h2>
+      <div id="weektaken"></div>
+    </section>
+    <div id="komend"></div>
   </main>
+
+  <p id="melding" class="melding" role="status" hidden></p>
 
   <footer id="bijgewerkt" class="voet"></footer>
 
@@ -174,6 +195,11 @@ window.H20 = (function () {
     .then((r) => r.json())
     .then((d) => (d && !d.fout ? ok(d) : fout()))
     .catch(fout);
+  // Tekst als body: dan geen voorvraag (CORS) en accepteert Apps Script het.
+  window.stuurVink = (verzoek, ok, fout) => fetch('https://script.google.com/macros/s/AKfycbxgonbHD4Pudk4NY9Slp10Paujn8dWB3NuTMAwzYegnmrcaZnyFuQKBFdn7sAX-jRRk/exec', { method: 'POST', body: JSON.stringify(Object.assign({ k: SLEUTEL }, verzoek)) })
+    .then((r) => r.json())
+    .then(ok)
+    .catch(fout);
 </script>
   <script>
 (function () {
@@ -183,18 +209,29 @@ window.H20 = (function () {
   const $ = (id) => document.getElementById(id);
   const DAGNAMEN = ['zondag', 'maandag', 'dinsdag', 'woensdag', 'donderdag', 'vrijdag', 'zaterdag'];
   const MAANDEN = ['januari', 'februari', 'maart', 'april', 'mei', 'juni', 'juli', 'augustus', 'september', 'oktober', 'november', 'december'];
+  const PIN_OPSLAG = 'h20-afvink-pin';
+  const MELDINGEN = {
+    pin: 'Pincode klopt niet. Probeer het opnieuw.',
+    geblokkeerd: 'Te vaak een foute pincode. Probeer het over 10 minuten opnieuw.',
+    'geen-pin': 'Afvinken staat nog niet aan: er is nog geen pincode ingesteld.',
+    onbekend: 'Deze taak is net veranderd. De lijst wordt ververst.',
+    toegang: 'Deze link werkt niet (meer). Scan de QR-code op de tv opnieuw.',
+  };
   const open = new Set(); // opengeklapte events blijven open bij verversen
   let wachten = null;
+  let meldingTimer = null;
   let minuten = 2;
 
-  function tekenEvent(e) {
-    const sleutel = e.tijd + '|' + e.soort;
+  // ---------- Events ----------
+
+  function tekenEvent(e, dag) {
+    const sleutel = dag + '|' + e.tijd + '|' + e.soort;
     const blok = el('details', 'event');
     blok.open = open.has(sleutel);
     blok.addEventListener('toggle', () => (blok.open ? open.add(sleutel) : open.delete(sleutel)));
 
     const kop = el('summary');
-    const tijd = el('div', 'event-tijd', e.tijd);
+    const tijd = el('div', 'event-tijd', e.tijd || 'Hele dag');
     if (e.nu) { tijd.append(el('br'), el('span', 'nu', 'NU')); }
     const tekst = el('div');
     tekst.append(el('div', 'soort', e.soort), el('div', 'meta', metaTekst([e.duur, e.aantal, e.ruimte])));
@@ -203,6 +240,7 @@ window.H20 = (function () {
     kop.append(tijd, tekst, el('span', 'pijl', '›'));
 
     const meer = el('div', 'event-meer');
+    if (e.lead) meer.append(el('p', 'lead', 'Leadopvolger: ' + e.lead));
     if (e.notities.length) {
       const lijst = el('ul', 'notities');
       e.notities.forEach((n) => lijst.append(el('li', '', n)));
@@ -213,6 +251,85 @@ window.H20 = (function () {
     blok.append(kop, meer);
     return blok;
   }
+
+  function datumVan(datum) {
+    const [j, m, d] = datum.split('-').map(Number);
+    return { dag: DAGNAMEN[new Date(j, m - 1, d).getDay()], datum: d + ' ' + MAANDEN[m - 1] };
+  }
+
+  function tekenKomend(komend) {
+    const box = $('komend');
+    box.replaceChildren();
+    komend.forEach((dag, i) => {
+      const sectie = el('section');
+      // Kop kort houden (past op één regel): "Morgen" of de dagnaam, de datum ernaast.
+      const d = datumVan(dag.datum);
+      const kop = el('h2', 'sectie', i === 0 ? 'Morgen' : d.dag);
+      kop.append(el('span', 'sectie-sub', i === 0 ? d.dag + ' ' + d.datum : d.datum));
+      sectie.append(kop);
+      if (!dag.events.length) sectie.append(el('p', 'dag-leeg', 'Geen events'));
+      dag.events.forEach((e) => sectie.append(tekenEvent(e, dag.datum)));
+      box.append(sectie);
+    });
+  }
+
+  // ---------- Afvinken ----------
+
+  function bewaardePin() {
+    try { return localStorage.getItem(PIN_OPSLAG) || ''; } catch (e) { return ''; }
+  }
+
+  function bewaarPin(pin) {
+    try {
+      if (pin) localStorage.setItem(PIN_OPSLAG, pin);
+      else localStorage.removeItem(PIN_OPSLAG);
+    } catch (e) { /* privévenster: dan vraagt hij de pincode elke keer */ }
+  }
+
+  function melding(tekst) {
+    const m = $('melding');
+    m.textContent = tekst;
+    m.hidden = false;
+    clearTimeout(meldingTimer);
+    meldingTimer = setTimeout(() => { m.hidden = true; }, 5000);
+  }
+
+  function vinkTaak(soort, taak, vakje, rij) {
+    const klaar = vakje.checked;
+    const terug = () => { vakje.checked = !klaar; rij.classList.toggle('klaar', !klaar); };
+    let pin = bewaardePin();
+    if (!pin) pin = (window.prompt('Pincode om taken af te vinken') || '').trim();
+    if (!pin) { terug(); return; }
+
+    rij.classList.toggle('klaar', klaar);
+    vakje.disabled = true;
+    window.stuurVink({ pin: pin, soort: soort, id: taak.id, klaar: klaar }, (antwoord) => {
+      vakje.disabled = false;
+      if (antwoord && antwoord.ok) { bewaarPin(pin); return; }
+      terug();
+      const fout = antwoord && antwoord.fout;
+      if (fout === 'pin') bewaarPin('');
+      melding(MELDINGEN[fout] || 'Afvinken lukt nu niet. Probeer het zo opnieuw.');
+      if (fout === 'onbekend') haal();
+    }, () => {
+      vakje.disabled = false;
+      terug();
+      melding('Afvinken lukt nu niet. Probeer het zo opnieuw.');
+    });
+  }
+
+  function tekenTaak(taak, soort, wie) {
+    const rij = el('label', taak.klaar ? 'taak klaar' : 'taak');
+    const vakje = el('input', 'vink');
+    vakje.type = 'checkbox';
+    vakje.checked = Boolean(taak.klaar);
+    vakje.addEventListener('change', () => vinkTaak(soort, taak, vakje, rij));
+    rij.append(vakje, el('span', 'taak-tijd', taak.tijd || ''), el('span', 'taak-tekst', taak.taak));
+    if (wie.length) rij.append(namen(wie, 3));
+    return rij;
+  }
+
+  // ---------- Pagina ----------
 
   function teken(d) {
     const nu = new Date();
@@ -227,18 +344,19 @@ window.H20 = (function () {
     if (d.vandaag.status === 'nog-niet') box.append(el('p', 'leeg', 'Planning van vandaag staat nog niet in Slack.'));
     else if (d.vandaag.status !== 'ok') box.append(el('p', 'leeg', 'Planning tijdelijk niet beschikbaar.'));
     else if (!n) box.append(el('p', 'leeg', 'Geen events vandaag.'));
-    d.vandaag.events.forEach((e) => box.append(tekenEvent(e)));
+    d.vandaag.events.forEach((e) => box.append(tekenEvent(e, 'vandaag')));
 
     const dag = $('dagtaken');
     dag.replaceChildren();
-    if (!d.dagtaken.length) dag.append(el('p', 'leeg', 'Geen dagtaken.'));
-    d.dagtaken.forEach((t) => {
-      const rij = el('div', 'taak');
-      rij.append(el('span', 'taak-tijd', t.tijd || ''), el('span', 'taak-tekst', t.taak));
-      if (t.namen.length) rij.append(namen(t.namen, 3));
-      dag.append(rij);
-    });
+    if (!d.dagtaken.length) dag.append(el('p', 'leeg', d.vandaag.status === 'ok' ? 'Geen dagtaken.' : 'Volgt met de planning.'));
+    d.dagtaken.forEach((t) => dag.append(tekenTaak(t, 'dag', t.namen)));
 
+    const week = $('weektaken');
+    week.replaceChildren();
+    if (!d.weektaken.length) week.append(el('p', 'leeg', 'Nog geen weektaken.'));
+    d.weektaken.forEach((t) => week.append(tekenTaak(t, 'week', t.wie ? [t.wie] : [])));
+
+    tekenKomend(d.komend || []);
     $('bijgewerkt').textContent = 'Bijgewerkt ' + d.bijgewerkt + '. Ververst vanzelf.';
     minuten = d.verversenMin || 2;
   }
@@ -249,7 +367,7 @@ window.H20 = (function () {
       (d) => { teken(d); wachten = setTimeout(haal, minuten * 60000); },
       () => {
         if (!$('vandaag').childElementCount) {
-          $('vandaag').replaceChildren(el('p', 'leeg', 'Deze link werkt niet (meer). Scan de QR-code op de tv opnieuw.'));
+          $('vandaag').replaceChildren(el('p', 'leeg', MELDINGEN.toegang));
         }
         wachten = setTimeout(haal, minuten * 60000);
       },
